@@ -1,0 +1,29 @@
+{
+  "name": "enterprise-ecommerce-platform",
+  "version": "1.0.0",
+  "description": "Enterprise Secure eCommerce Platform with DevSecOps",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "install:all": "npm install && cd frontend && npm install && cd ../backend && npm install",
+    "dev:frontend": "cd frontend && npm start",
+    "dev:backend": "cd backend && npm run start:dev",
+    "build:frontend": "cd frontend && npm run build",
+    "build:backend": "cd backend && npm run build",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down"
+  },
+  "keywords": [
+    "ecommerce",
+    "microservices",
+    "devsecops",
+    "kubernetes",
+    "aws"
+  ],
+  "author": "",
+  "license": "MIT"
+}
+

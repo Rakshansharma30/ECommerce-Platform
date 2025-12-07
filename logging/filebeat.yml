@@ -1,0 +1,18 @@
+filebeat.inputs:
+  - type: container
+    paths:
+      - '/var/log/containers/*.log'
+    processors:
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          matchers:
+          - logs_path:
+              logs_path: "/var/log/containers/"
+
+output.elasticsearch:
+  hosts: ['${ELASTICSEARCH_HOST:elasticsearch:9200}']
+  index: "ecommerce-%{+yyyy.MM.dd}"
+
+setup.template.name: "ecommerce"
+setup.template.pattern: "ecommerce-*"
+

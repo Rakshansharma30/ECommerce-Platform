@@ -1,0 +1,154 @@
+pipeline {
+    agent any
+    
+    environment {
+        DOCKER_REGISTRY = 'your-registry.com'
+        IMAGE_TAG = "${env.BUILD_NUMBER}"
+        AWS_REGION = 'us-east-1'
+        EKS_CLUSTER = 'ecommerce-cluster'
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        
+        stage('Security Scan - Gitleaks') {
+            steps {
+                sh '''
+                    docker run --rm -v ${WORKSPACE}:/path zricethezav/gitleaks:latest detect --source="/path" --verbose
+                '''
+            }
+        }
+        
+        stage('Build Frontend') {
+            steps {
+                dir('frontend') {
+                    sh 'npm ci'
+                    sh 'npm run build'
+                }
+            }
+        }
+        
+        stage('Build Backend') {
+            steps {
+                dir('backend') {
+                    sh 'npm ci'
+                    sh 'npm run build'
+                }
+            }
+        }
+        
+        stage('Test') {
+            parallel {
+                stage('Frontend Tests') {
+                    steps {
+                        dir('frontend') {
+                            sh 'npm test -- --coverage --watchAll=false'
+                        }
+                    }
+                }
+                stage('Backend Tests') {
+                    steps {
+                        dir('backend') {
+                            sh 'npm test'
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Code Quality - SonarQube') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        cd backend && sonar-scanner \
+                            -Dsonar.projectKey=ecommerce-backend \
+                            -Dsonar.sources=src \
+                            -Dsonar.host.url=${SONAR_HOST_URL} \
+                            -Dsonar.login=${SONAR_TOKEN}
+                    '''
+                }
+            }
+        }
+        
+        stage('Build Docker Images') {
+            steps {
+                script {
+                    docker.build("${DOCKER_REGISTRY}/ecommerce-frontend:${IMAGE_TAG}", "./frontend").push()
+                    docker.build("${DOCKER_REGISTRY}/ecommerce-backend:${IMAGE_TAG}", "./backend").push()
+                }
+            }
+        }
+        
+        stage('Security Scan - Trivy') {
+            steps {
+                sh '''
+                    trivy image --exit-code 0 --severity HIGH,CRITICAL ${DOCKER_REGISTRY}/ecommerce-frontend:${IMAGE_TAG}
+                    trivy image --exit-code 0 --severity HIGH,CRITICAL ${DOCKER_REGISTRY}/ecommerce-backend:${IMAGE_TAG}
+                '''
+            }
+        }
+        
+        stage('Deploy to Dev') {
+            when {
+                branch 'develop'
+            }
+            steps {
+                sh '''
+                    kubectl config use-context ${EKS_CLUSTER}
+                    helm upgrade --install ecommerce-dev ./k8s/helm-chart \
+                        --namespace dev \
+                        --set image.tag=${IMAGE_TAG} \
+                        --set environment=dev
+                '''
+            }
+        }
+        
+        stage('Deploy to QA') {
+            when {
+                branch 'release/*'
+            }
+            steps {
+                sh '''
+                    kubectl config use-context ${EKS_CLUSTER}
+                    helm upgrade --install ecommerce-qa ./k8s/helm-chart \
+                        --namespace qa \
+                        --set image.tag=${IMAGE_TAG} \
+                        --set environment=qa
+                '''
+            }
+        }
+        
+        stage('Deploy to Production') {
+            when {
+                branch 'main'
+            }
+            steps {
+                input message: 'Deploy to Production?', ok: 'Deploy'
+                sh '''
+                    kubectl config use-context ${EKS_CLUSTER}
+                    helm upgrade --install ecommerce-prod ./k8s/helm-chart \
+                        --namespace production \
+                        --set image.tag=${IMAGE_TAG} \
+                        --set environment=production
+                '''
+            }
+        }
+    }
+    
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo 'Pipeline succeeded!'
+        }
+        failure {
+            echo 'Pipeline failed!'
+        }
+    }
+}
+
